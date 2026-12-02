@@ -16,7 +16,7 @@ export default function WatchlistPage() {
     if (!ticker) return
 
     try {
-      if (!(await getStock(ticker))) {
+      if (!(await getStock(ticker, false))) {
         setMessage(`No stock found for "${ticker}".`)
         return
       }

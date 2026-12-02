@@ -10,6 +10,7 @@ historical candles, pandas, numpy, or API tokens.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from datetime import date
 from math import isfinite
 from typing import Any
 
@@ -479,15 +480,11 @@ def build_stock_response(
     }
 
 
-def build_market_sentiment(
-    news_responses: Mapping[str, Any] | Iterable[Mapping[str, Any] | None] | None,
-) -> dict[str, Any]:
-    """Build the dashboard's market-sentiment response from Marketaux data.
+NewsResponses = Mapping[str, Any] | Iterable[Mapping[str, Any] | None] | None
 
-    Accepts one Marketaux response or several (for example successive pages).
-    The free plan returns only 3 articles per request, so the counts cover just
-    the articles passed in. Articles that appear twice are counted once.
-    """
+
+def _merge_articles(news_responses: NewsResponses) -> list[Any]:
+    """Combine one or several Marketaux responses, dropping repeated articles."""
     if news_responses is None or isinstance(news_responses, Mapping):
         responses: Iterable[Any] = [news_responses]
     else:
@@ -515,6 +512,77 @@ def build_market_sentiment(
 
             articles.append(article)
 
+    return articles
+
+
+def build_market_sentiment(news_responses: NewsResponses) -> dict[str, Any]:
+    """Build the dashboard's market-sentiment response from Marketaux data.
+
+    Accepts one Marketaux response or several (for example successive pages).
+    The free plan returns only 3 articles per request, so the counts cover just
+    the articles passed in. Articles that appear twice are counted once.
+    """
     return calculate_news_sentiment(
-        normalize_news({"data": articles}, limit=None)
+        normalize_news({"data": _merge_articles(news_responses)}, limit=None)
     )
+
+
+def build_briefing(
+    news_responses: NewsResponses,
+    today: date | None = None,
+    max_takeaways: int = 10,
+) -> dict[str, Any]:
+    """Build the React ``Briefing`` from Marketaux articles (newest first).
+
+    There is no free source for a written summary, so the summary is a plain
+    template: how many stories are bullish/bearish/neutral plus the top
+    headlines. Each takeaway's "why it matters" is the article's own
+    description.
+    """
+    articles = [
+        article
+        for article in _merge_articles(news_responses)
+        if isinstance(article, Mapping)
+    ][:max_takeaways]
+
+    takeaways = []
+
+    for index, article in enumerate(articles):
+        description = article.get("description") or article.get("snippet")
+        tickers: list[str] = []
+
+        for entity in article.get("entities", []) or []:
+            if not isinstance(entity, Mapping) or entity.get("type") != "equity":
+                continue
+
+            symbol = entity.get("symbol")
+
+            if symbol and symbol not in tickers:
+                tickers.append(str(symbol))
+
+        takeaways.append(
+            {
+                "id": str(article.get("uuid") or f"story-{index}"),
+                "headline": str(article.get("title") or "Untitled article"),
+                "whyItMatters": str(description or "No summary available."),
+                "sentiment": _sentiment_label(_article_score(article)),
+                "tickers": tickers[:5],
+            }
+        )
+
+    if takeaways:
+        counts = calculate_news_sentiment(takeaways)["counts"]
+        headlines = "; ".join(item["headline"] for item in takeaways[:3])
+        summary = (
+            f"{len(takeaways)} stories today: {counts['bullish']} bullish, "
+            f"{counts['bearish']} bearish, {counts['neutral']} neutral. "
+            f"Top headlines: {headlines}."
+        )
+    else:
+        summary = "No market stories are available right now."
+
+    return {
+        "date": (today or date.today()).isoformat(),
+        "summary": summary,
+        "takeaways": takeaways,
+    }

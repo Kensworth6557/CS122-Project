@@ -21,7 +21,7 @@ export default function WatchlistTable({
       Promise.all(
         tickers.map(async (ticker) => ({
           ticker,
-          stock: await getStock(ticker),
+          stock: await getStock(ticker, false),
         })),
       ),
     [tickers],

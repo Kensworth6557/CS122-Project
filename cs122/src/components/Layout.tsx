@@ -17,10 +17,6 @@ export default function Layout() {
         </nav>
         <SearchBar />
       </header>
-      <p className="notice">
-        Sample data: figures and headlines are placeholders, not real market
-        information.
-      </p>
       <main className="main">
         <Outlet />
       </main>

@@ -1,17 +1,44 @@
-// The only place the UI gets data from. To connect the backend, replace the
-// bodies of these functions with fetch() calls and keep the signatures.
+// The only place the UI gets data from. Requests go to /api, which the Vite
+// dev server forwards to the FastAPI backend (see vite.config.ts).
 import type { Briefing, MarketSentiment, Stock } from '../types'
-import { mockBriefing, mockMarketSentiment, mockStocks } from './mockData'
 
-export async function getBriefing(): Promise<Briefing> {
-  return mockBriefing
+async function request(path: string): Promise<Response> {
+  let response: Response
+  try {
+    response = await fetch(path)
+  } catch {
+    throw new Error('Could not reach the server. Is the backend running?')
+  }
+  return response
 }
 
-export async function getMarketSentiment(): Promise<MarketSentiment> {
-  return mockMarketSentiment
+async function getJson<T>(path: string): Promise<T> {
+  const response = await request(path)
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return response.json()
 }
 
-/** Resolves to null when the ticker is unknown. */
-export async function getStock(ticker: string): Promise<Stock | null> {
-  return Object.hasOwn(mockStocks, ticker) ? mockStocks[ticker] : null
+export function getBriefing(): Promise<Briefing> {
+  return getJson('/api/briefing')
+}
+
+export function getMarketSentiment(): Promise<MarketSentiment> {
+  return getJson('/api/market-sentiment')
+}
+
+/**
+ * Resolves to null when the ticker is unknown. Pass includeNews = false when
+ * the news isn't shown, which saves the backend a news lookup.
+ */
+export async function getStock(
+  ticker: string,
+  includeNews = true,
+): Promise<Stock | null> {
+  const query = includeNews ? '' : '?news=false'
+  const response = await request(
+    `/api/stocks/${encodeURIComponent(ticker)}${query}`,
+  )
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return response.json()
 }

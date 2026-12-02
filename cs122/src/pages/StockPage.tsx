@@ -26,7 +26,7 @@ export default function StockPage() {
   if (!stock) {
     return (
       <StatusMessage>
-        No stock found for "{ticker}". Sample data covers AAPL, MSFT and TSLA.
+        No stock found for "{ticker}". Only US-listed tickers are supported.
       </StatusMessage>
     )
   }
