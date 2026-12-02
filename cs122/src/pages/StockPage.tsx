@@ -58,10 +58,14 @@ export default function StockPage() {
       </p>
 
       <Card title="Our score">
-        <p>
-          <strong>{stock.score}</strong> / 100{' '}
-          <SentimentBadge value={stock.recommendation} />
-        </p>
+        {stock.score === null ? (
+          <StatusMessage>Not enough data to score this stock.</StatusMessage>
+        ) : (
+          <p>
+            <strong>{stock.score}</strong> / 100{' '}
+            <SentimentBadge value={stock.recommendation} />
+          </p>
+        )}
       </Card>
 
       <h2>Metrics</h2>

@@ -1,6 +1,11 @@
 import type { StockMetrics } from '../types'
+import { NOT_AVAILABLE } from '../utils'
 
-const percent = (fraction: number) => `${(fraction * 100).toFixed(1)}%`
+const percent = (fraction: number | null) =>
+  fraction === null ? NOT_AVAILABLE : `${(fraction * 100).toFixed(1)}%`
+
+const decimal = (value: number | null, digits: number) =>
+  value === null ? NOT_AVAILABLE : value.toFixed(digits)
 
 export default function MetricsGrid({ metrics }: { metrics: StockMetrics }) {
   const { valuation, profitability, revenueGrowth, risk } = metrics
@@ -8,8 +13,8 @@ export default function MetricsGrid({ metrics }: { metrics: StockMetrics }) {
     {
       title: 'Valuation',
       rows: [
-        ['P/E ratio', valuation.peRatio.toFixed(1)],
-        ['Price / sales', valuation.priceToSales.toFixed(1)],
+        ['P/E ratio', decimal(valuation.peRatio, 1)],
+        ['Price / sales', decimal(valuation.priceToSales, 1)],
       ],
     },
     {
@@ -26,8 +31,8 @@ export default function MetricsGrid({ metrics }: { metrics: StockMetrics }) {
     {
       title: 'Risk',
       rows: [
-        ['Beta', risk.beta.toFixed(2)],
-        ['Debt / equity', risk.debtToEquity.toFixed(2)],
+        ['Beta', decimal(risk.beta, 2)],
+        ['Debt / equity', decimal(risk.debtToEquity, 2)],
       ],
     },
   ]

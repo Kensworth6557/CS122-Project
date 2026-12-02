@@ -32,27 +32,28 @@ export interface NewsItem {
   /** ISO date, YYYY-MM-DD */
   publishedAt: string
   sentiment: Sentiment
-  url?: string
+  url?: string | null
 }
 
+/** Any value the data source did not provide is null. */
 export interface StockMetrics {
-  valuation: { peRatio: number; priceToSales: number }
+  valuation: { peRatio: number | null; priceToSales: number | null }
   /** Fractions: 0.25 means 25% */
-  profitability: { grossMargin: number; netMargin: number }
+  profitability: { grossMargin: number | null; netMargin: number | null }
   /** Fraction: 0.25 means 25% */
-  revenueGrowth: { yearOverYear: number }
-  risk: { beta: number; debtToEquity: number }
+  revenueGrowth: { yearOverYear: number | null }
+  risk: { beta: number | null; debtToEquity: number | null }
 }
 
 export interface Stock {
   ticker: string
   name: string
-  price: number
+  price: number | null
   /** Percent change today: 1.5 means +1.5% */
-  changePercent: number
+  changePercent: number | null
   metrics: StockMetrics
-  /** 0-100, computed by the backend */
-  score: number
-  recommendation: Recommendation
+  /** 0-100, computed by the backend; null when there is not enough data */
+  score: number | null
+  recommendation: Recommendation | null
   news: NewsItem[]
 }

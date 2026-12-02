@@ -16,6 +16,9 @@ from typing import Any
 
 Number = int | float
 
+# Fewer available metrics than this and a stock gets no score.
+MIN_SCORE_INPUTS = 3
+
 
 def _number(value: Any, default: float | None = None) -> float | None:
     """Return a finite float, or ``default`` for missing/invalid values."""
@@ -40,11 +43,14 @@ def _metric(metrics: Mapping[str, Any], *keys: str) -> float | None:
     return _first(metrics, *keys)
 
 
-def _percent_or_fraction(value: float | None) -> float | None:
-    """Normalize percentage values to fractions for the TypeScript model."""
-    if value is None:
-        return None
-    return value / 100 if abs(value) > 1 else value
+def _percent_to_fraction(value: float | None) -> float | None:
+    """Convert a percentage (25 means 25%) to a fraction (0.25).
+
+    Finnhub reports margins, growth and yields in the ``metric`` object as
+    percentages. The conversion is unconditional: guessing from the size of the
+    value would turn a 0.5% margin into 50%.
+    """
+    return None if value is None else value / 100
 
 
 def _rounded(value: Number | None, digits: int = 4) -> float | None:
@@ -98,16 +104,14 @@ def calculate_valuation_metrics(
         "priceToSales": _metric(
             metrics,
             "psTTM",
-            "priceSalesTTM",
             "psAnnual",
         ),
         "priceToBook": _metric(
             metrics,
             "pbAnnual",
             "pbQuarterly",
-            "pbTTM",
         ),
-        "dividendYield": _percent_or_fraction(
+        "dividendYield": _percent_to_fraction(
             _metric(
                 metrics,
                 "dividendYieldIndicatedAnnual",
@@ -124,27 +128,27 @@ def calculate_profitability_metrics(
     metrics = get_metric_section(metrics_response)
 
     return {
-        "grossMargin": _percent_or_fraction(
+        "grossMargin": _percent_to_fraction(
             _metric(metrics, "grossMarginTTM", "grossMarginAnnual")
         ),
-        "netMargin": _percent_or_fraction(
+        "netMargin": _percent_to_fraction(
             _metric(
                 metrics,
                 "netProfitMarginTTM",
                 "netProfitMarginAnnual",
             )
         ),
-        "operatingMargin": _percent_or_fraction(
+        "operatingMargin": _percent_to_fraction(
             _metric(
                 metrics,
                 "operatingMarginTTM",
                 "operatingMarginAnnual",
             )
         ),
-        "returnOnAssets": _percent_or_fraction(
+        "returnOnAssets": _percent_to_fraction(
             _metric(metrics, "roaTTM", "roaAnnual")
         ),
-        "returnOnEquity": _percent_or_fraction(
+        "returnOnEquity": _percent_to_fraction(
             _metric(metrics, "roeTTM", "roeAnnual")
         ),
     }
@@ -153,23 +157,19 @@ def calculate_profitability_metrics(
 def calculate_growth_metrics(
     metrics_response: Mapping[str, Any] | None,
 ) -> dict[str, float | None]:
-    """Extract current year-over-year growth ratios from Finnhub metrics."""
+    """Extract current year-over-year growth ratios from Finnhub metrics.
+
+    Multi-year averages (``revenueGrowth5Y``) are deliberately not used as a
+    fallback: they are a different measure and would be mislabelled as YoY.
+    """
     metrics = get_metric_section(metrics_response)
 
     return {
-        "revenueGrowth": _percent_or_fraction(
-            _metric(
-                metrics,
-                "revenueGrowthTTMYoy",
-                "revenueGrowth5Y",
-            )
+        "revenueGrowth": _percent_to_fraction(
+            _metric(metrics, "revenueGrowthTTMYoy")
         ),
-        "epsGrowth": _percent_or_fraction(
-            _metric(
-                metrics,
-                "epsGrowthTTMYoy",
-                "epsGrowth5Y",
-            )
+        "epsGrowth": _percent_to_fraction(
+            _metric(metrics, "epsGrowthTTMYoy")
         ),
     }
 
@@ -181,12 +181,14 @@ def calculate_risk_metrics(
     metrics = get_metric_section(metrics_response)
 
     return {
-        "beta": _metric(metrics, "beta", "beta5Y"),
+        "beta": _metric(metrics, "beta"),
         "debtToEquity": _metric(
             metrics,
+            # Finnhub's keys contain a slash. Confirm with check_apis.py.
+            "totalDebt/totalEquityAnnual",
+            "totalDebt/totalEquityQuarterly",
             "totalDebtToEquityAnnual",
             "totalDebtToEquityQuarterly",
-            "debtEquityRatioAnnual",
         ),
         "52WeekHigh": _metric(metrics, "52WeekHigh"),
         "52WeekLow": _metric(metrics, "52WeekLow"),
@@ -221,9 +223,12 @@ def _article_score(article: Mapping[str, Any]) -> float | None:
 
 def normalize_news(
     news_response: Mapping[str, Any] | None,
-    limit: int = 3,
+    limit: int | None = 3,
 ) -> list[dict[str, Any]]:
-    """Convert Marketaux articles to the frontend's ``NewsItem`` shape."""
+    """Convert Marketaux articles to the frontend's ``NewsItem`` shape.
+
+    ``limit=None`` keeps every article.
+    """
     if not isinstance(news_response, Mapping):
         return []
 
@@ -266,7 +271,7 @@ def normalize_news(
             }
         )
 
-        if len(normalized) >= limit:
+        if limit is not None and len(normalized) >= limit:
             break
 
     return normalized
@@ -308,15 +313,27 @@ def calculate_score(
     profitability: Mapping[str, Any],
     growth: Mapping[str, Any],
     risk: Mapping[str, Any],
-) -> int:
+) -> int | None:
     """Create a transparent 0–100 score from available current metrics.
 
-    Missing metrics contribute neither points nor penalties. This is a simple
-    educational score, not investment advice.
+    Missing metrics contribute neither points nor penalties, but with fewer
+    than ``MIN_SCORE_INPUTS`` metrics available there is no score (``None``)
+    rather than a neutral 50 that would look like a real rating. This is a
+    simple educational score, not investment advice.
     """
     score = 50.0
 
     pe = _number(valuation.get("peRatio"))
+    ps = _number(valuation.get("priceToSales"))
+    net_margin = _number(profitability.get("netMargin"))
+    revenue_growth = _number(growth.get("revenueGrowth"))
+    beta = _number(risk.get("beta"))
+    debt_to_equity = _number(risk.get("debtToEquity"))
+
+    available = sum(
+        value is not None
+        for value in (pe, ps, net_margin, revenue_growth, beta, debt_to_equity)
+    )
 
     if pe is not None:
         score += (
@@ -329,12 +346,8 @@ def calculate_score(
             else -10
         )
 
-    ps = _number(valuation.get("priceToSales"))
-
     if ps is not None:
         score += 5 if ps <= 3 else 2 if ps <= 7 else -3
-
-    net_margin = _number(profitability.get("netMargin"))
 
     if net_margin is not None:
         score += (
@@ -347,8 +360,6 @@ def calculate_score(
             else 0
         )
 
-    revenue_growth = _number(growth.get("revenueGrowth"))
-
     if revenue_growth is not None:
         score += (
             10
@@ -358,12 +369,8 @@ def calculate_score(
             else -5
         )
 
-    beta = _number(risk.get("beta"))
-
     if beta is not None:
         score += 3 if beta <= 1.2 else -3 if beta >= 2 else 0
-
-    debt_to_equity = _number(risk.get("debtToEquity"))
 
     if debt_to_equity is not None:
         score += (
@@ -374,11 +381,20 @@ def calculate_score(
             else 0
         )
 
+    if available < MIN_SCORE_INPUTS:
+        return None
+
     return max(0, min(100, round(score)))
 
 
-def recommendation_for_score(score: int) -> str:
-    """Map a score to the frontend's recommendation values."""
+def recommendation_for_score(score: int | None) -> str | None:
+    """Map a score to the frontend's recommendation values.
+
+    There is no recommendation when there was not enough data for a score.
+    """
+    if score is None:
+        return None
+
     if score >= 70:
         return "buy"
 
@@ -394,14 +410,36 @@ def build_stock_response(
     profile_response: Mapping[str, Any] | None,
     metrics_response: Mapping[str, Any] | None,
     news_response: Mapping[str, Any] | None = None,
-) -> dict[str, Any]:
-    """Build the exact JSON shape expected by the React ``Stock`` type."""
+) -> dict[str, Any] | None:
+    """Build the JSON shape expected by the React ``Stock`` type.
+
+    Returns ``None`` when Finnhub has nothing for the ticker. Finnhub answers
+    unknown symbols with HTTP 200 and empty or all-zero data, so the caller
+    should treat ``None`` as "not found" (404), not as a stock.
+
+    Values that are unavailable are ``None`` (JSON ``null``): price,
+    changePercent, every metric, and score/recommendation.
+    """
     quote = normalize_quote(quote_response)
+
+    # Finnhub reports a price of 0 for symbols it does not know.
+    if quote["price"] is not None and quote["price"] <= 0:
+        quote["price"] = None
 
     valuation = calculate_valuation_metrics(metrics_response)
     profitability = calculate_profitability_metrics(metrics_response)
     growth = calculate_growth_metrics(metrics_response)
     risk = calculate_risk_metrics(metrics_response)
+
+    has_metrics = any(
+        value is not None
+        for group in (valuation, profitability, growth, risk)
+        for value in group.values()
+    )
+    has_name = bool((profile_response or {}).get("name"))
+
+    if quote["price"] is None and not has_metrics and not has_name:
+        return None
 
     score = calculate_score(
         valuation,
@@ -442,9 +480,41 @@ def build_stock_response(
 
 
 def build_market_sentiment(
-    news_response: Mapping[str, Any] | None,
+    news_responses: Mapping[str, Any] | Iterable[Mapping[str, Any] | None] | None,
 ) -> dict[str, Any]:
-    """Build the dashboard's market-sentiment response from Marketaux data."""
+    """Build the dashboard's market-sentiment response from Marketaux data.
+
+    Accepts one Marketaux response or several (for example successive pages).
+    The free plan returns only 3 articles per request, so the counts cover just
+    the articles passed in. Articles that appear twice are counted once.
+    """
+    if news_responses is None or isinstance(news_responses, Mapping):
+        responses: Iterable[Any] = [news_responses]
+    else:
+        responses = news_responses
+
+    articles: list[Any] = []
+    seen: set[str] = set()
+
+    for response in responses:
+        if not isinstance(response, Mapping):
+            continue
+
+        data = response.get("data")
+
+        if not isinstance(data, list):
+            continue
+
+        for article in data:
+            uuid = article.get("uuid") if isinstance(article, Mapping) else None
+
+            if uuid is not None:
+                if uuid in seen:
+                    continue
+                seen.add(uuid)
+
+            articles.append(article)
+
     return calculate_news_sentiment(
-        normalize_news(news_response, limit=100)
+        normalize_news({"data": articles}, limit=None)
     )
