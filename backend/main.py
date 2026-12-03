@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+from datetime import date, datetime, time
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -20,12 +21,15 @@ HOUR = 60 * MINUTE
 DAY = 24 * HOUR
 
 # Cache lifetimes. Marketaux allows 100 requests a day, so market news is
-# fetched in 3 pages every 3 hours (at most 24 requests a day).
+# fetched in 3 pages and S&P 500 news in 1 request, every 3 hours, starting
+# over at midnight (at most 36 requests a day).
 QUOTE_TTL = MINUTE
 FUNDAMENTALS_TTL = DAY
 STOCK_NEWS_TTL = HOUR
 MARKET_NEWS_TTL = 3 * HOUR
 MARKET_NEWS_PAGES = 3
+# The index itself and the largest ETF tracking it, since news is tagged with both.
+SP500_SYMBOLS = ["^GSPC", "SPY"]
 
 TICKER_PATTERN = re.compile(r"^[A-Za-z0-9.\-]{1,10}$")
 
@@ -48,16 +52,41 @@ async def config_error_handler(request: Request, error: ConfigError):
     return JSONResponse({"detail": str(error)}, status_code=500)
 
 
-async def _market_news() -> list[dict]:
+def _midnight(day: date) -> datetime:
+    """The start of day, in the server's timezone."""
+    return datetime.combine(day, time.min).astimezone()
+
+
+async def _market_news(today: date) -> list[dict]:
+    """Market news published since midnight of today."""
+
     async def fetch():
         return await asyncio.gather(
             *(
-                marketaux.get_news(page=page, require_entities=True)
+                marketaux.get_news(
+                    page=page,
+                    require_entities=True,
+                    published_after=_midnight(today),
+                )
                 for page in range(1, MARKET_NEWS_PAGES + 1)
             )
         )
 
-    return await cached("news:market", MARKET_NEWS_TTL, fetch)
+    # The date is part of the key so yesterday's news isn't served after midnight.
+    return await cached(f"news:market:{today.isoformat()}", MARKET_NEWS_TTL, fetch)
+
+
+async def _sp500_news(today: date) -> dict | None:
+    """Today's S&P 500 news. A failure here does not fail the whole briefing."""
+    try:
+        return await cached(
+            f"news:sp500:{today.isoformat()}",
+            MARKET_NEWS_TTL,
+            lambda: marketaux.get_news(SP500_SYMBOLS, published_after=_midnight(today)),
+        )
+    except ApiError as error:
+        logger.warning("S&P 500 news unavailable: %s", error)
+        return None
 
 
 async def _stock_news(symbol: str) -> dict | None:
@@ -78,12 +107,15 @@ async def _stock_news(symbol: str) -> dict | None:
 
 @app.get("/api/briefing")
 async def briefing():
-    return build_briefing(await _market_news())
+    # Read the date once, so the news and the date shown can't disagree.
+    today = date.today()
+    market, sp500 = await asyncio.gather(_market_news(today), _sp500_news(today))
+    return build_briefing(market, today=today, sp500_response=sp500)
 
 
 @app.get("/api/market-sentiment")
 async def market_sentiment():
-    return build_market_sentiment(await _market_news())
+    return build_market_sentiment(await _market_news(date.today()))
 
 
 @app.get("/api/stocks/{ticker}")

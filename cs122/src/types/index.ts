@@ -10,6 +10,14 @@ export interface Takeaway {
   whyItMatters: string
   sentiment: Sentiment
   tickers: string[]
+  /** The original article */
+  url?: string | null
+}
+
+export interface Sp500Section {
+  /** null when there are no scored stories today */
+  sentiment: Sentiment | null
+  news: NewsItem[]
 }
 
 export interface Briefing {
@@ -17,6 +25,8 @@ export interface Briefing {
   date: string
   summary: string
   takeaways: Takeaway[]
+  /** null when the S&P 500 news could not be loaded */
+  sp500: Sp500Section | null
 }
 
 export interface MarketSentiment {

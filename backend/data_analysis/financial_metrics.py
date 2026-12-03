@@ -527,17 +527,43 @@ def build_market_sentiment(news_responses: NewsResponses) -> dict[str, Any]:
     )
 
 
+def build_sp500_section(
+    news_response: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Build the briefing's S&P 500 section from Marketaux news about the index.
+
+    Returns ``None`` when the news could not be fetched. The sentiment is the
+    average over the articles, or ``None`` when none of them has a score.
+    """
+    if news_response is None:
+        return None
+
+    news = normalize_news(news_response)
+    scores = [
+        item["sentimentScore"]
+        for item in news
+        if item["sentimentScore"] is not None
+    ]
+
+    return {
+        "sentiment": _sentiment_label(sum(scores) / len(scores)) if scores else None,
+        "news": news,
+    }
+
+
 def build_briefing(
     news_responses: NewsResponses,
     today: date | None = None,
     max_takeaways: int = 10,
+    sp500_response: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the React ``Briefing`` from Marketaux articles (newest first).
 
     There is no free source for a written summary, so the summary is a plain
     template: how many stories are bullish/bearish/neutral plus the top
     headlines. Each takeaway's "why it matters" is the article's own
-    description.
+    description. Only US-listed stocks are listed as tickers, since the UI links
+    each one to a stock page and the free Finnhub plan covers US stocks.
     """
     articles = [
         article
@@ -555,6 +581,9 @@ def build_briefing(
             if not isinstance(entity, Mapping) or entity.get("type") != "equity":
                 continue
 
+            if str(entity.get("country", "")).lower() != "us":
+                continue
+
             symbol = entity.get("symbol")
 
             if symbol and symbol not in tickers:
@@ -567,6 +596,8 @@ def build_briefing(
                 "whyItMatters": str(description or "No summary available."),
                 "sentiment": _sentiment_label(_article_score(article)),
                 "tickers": tickers[:5],
+                # Marketaux cuts descriptions short, so link to the full story.
+                "url": article.get("url"),
             }
         )
 
@@ -585,4 +616,5 @@ def build_briefing(
         "date": (today or date.today()).isoformat(),
         "summary": summary,
         "takeaways": takeaways,
+        "sp500": build_sp500_section(sp500_response),
     }

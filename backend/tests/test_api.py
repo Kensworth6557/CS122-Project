@@ -29,7 +29,7 @@ METRICS = {
 }
 
 
-def article(uuid, score, entity_type="equity", symbol="AAPL"):
+def article(uuid, score, entity_type="equity", symbol="AAPL", country="us"):
     return {
         "uuid": uuid,
         "title": f"title {uuid}",
@@ -40,6 +40,7 @@ def article(uuid, score, entity_type="equity", symbol="AAPL"):
             {
                 "symbol": symbol,
                 "type": entity_type,
+                "country": country,
                 "sentiment_score": score,
                 "match_score": 30,
             }
@@ -64,6 +65,21 @@ class Briefing(unittest.TestCase):
         self.assertEqual(result["takeaways"][0]["tickers"], ["AAPL"])
         self.assertEqual(result["takeaways"][2]["tickers"], [])  # not an equity
         self.assertIn("1 bullish, 1 bearish, 1 neutral", result["summary"])
+
+    def test_only_us_stocks_are_linked(self):
+        foreign = article("f", 0.5, symbol="7203.T", country="jp")
+        takeaway = build_briefing({"data": [foreign]})["takeaways"][0]
+        self.assertEqual(takeaway["tickers"], [])
+        self.assertEqual(takeaway["sentiment"], "bullish")  # story is still shown
+
+    def test_sp500_section(self):
+        news = {"data": [article("s1", 0.6, "index", "^GSPC"), article("s2", 0.2, "etf", "SPY")]}
+        section = build_briefing(None, sp500_response=news)["sp500"]
+        self.assertEqual(section["sentiment"], "bullish")
+        self.assertEqual([item["id"] for item in section["news"]], ["s1", "s2"])
+        quiet = build_briefing(None, sp500_response={"data": []})["sp500"]
+        self.assertEqual(quiet, {"sentiment": None, "news": []})
+        self.assertIsNone(build_briefing(None)["sp500"])  # news unavailable
 
     def test_limit_and_empty(self):
         many = {"data": [article(str(i), 0.5) for i in range(30)]}
@@ -151,12 +167,12 @@ class Routes(unittest.TestCase):
         sentiment = self.client.get("/api/market-sentiment").json()
         self.assertEqual(len(briefing["takeaways"]), 2)
         self.assertEqual(sentiment["counts"], {"bullish": 1, "bearish": 1, "neutral": 0})
-        # 3 pages fetched once, then served from the cache. The fake returns
-        # the same articles for every page, which must not be double counted.
-        self.assertEqual(self.mocks["news"].await_count, main.MARKET_NEWS_PAGES)
-        self.assertTrue(
-            all(call.kwargs["require_entities"] for call in self.mocks["news"].await_args_list)
-        )
+        # 3 market pages and 1 S&P 500 request, each fetched once. The fake
+        # returns the same articles for every page, which must not be double counted.
+        self.assertEqual(self.mocks["news"].await_count, main.MARKET_NEWS_PAGES + 1)
+        market_calls = [c for c in self.mocks["news"].await_args_list if not c.args]
+        self.assertEqual(len(market_calls), main.MARKET_NEWS_PAGES)
+        self.assertTrue(all(c.kwargs["require_entities"] for c in market_calls))
 
 
 class Coalescing(unittest.TestCase):

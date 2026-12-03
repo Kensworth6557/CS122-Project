@@ -4,6 +4,8 @@ The free plan allows 100 requests a day and 3 articles per request.
 Docs: https://www.marketaux.com/documentation
 """
 
+from datetime import datetime, timezone
+
 from clients.request import get_json
 from config import get_key
 
@@ -21,6 +23,7 @@ async def get_news(
     page: int = 1,
     min_match_score: float | None = None,
     require_entities: bool = False,
+    published_after: datetime | None = None,
 ) -> dict:
     """Latest English news, optionally only about the given tickers.
 
@@ -31,6 +34,8 @@ async def get_news(
     min_match_score drops articles that only mention a company in passing: an
     entity's match_score is how strongly the article is about it, and its
     sentiment_score only describes that mention. Unset keeps everything.
+
+    published_after drops older articles. It must be timezone-aware.
     """
     params = {
         "api_token": get_key("MARKETAUX_API_KEY"),
@@ -44,6 +49,11 @@ async def get_news(
     if require_entities:
         # Skip articles with no tagged company, since they have no sentiment.
         params["must_have_entities"] = "true"
+    if published_after is not None:
+        # Marketaux reads this as UTC and does not accept an offset.
+        params["published_after"] = published_after.astimezone(timezone.utc).strftime(
+            "%Y-%m-%dT%H:%M:%S"
+        )
     if symbols:
         params["symbols"] = ",".join(symbols)
         # Only list the requested companies in each article's entities.
