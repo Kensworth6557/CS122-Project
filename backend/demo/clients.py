@@ -14,7 +14,10 @@ from functools import lru_cache
 from types import SimpleNamespace
 
 from clients.errors import ApiError
-from demo.data import AS_OF, COMPANIES, MARKET_ARTICLES, SP500_ARTICLES, STOCK_ARTICLES
+from demo.data import AS_OF, COMPANIES, FUNDS, MARKET_ARTICLES, SP500_ARTICLES, STOCK_ARTICLES
+
+# Everything with a price history.
+PRICED = {**COMPANIES, **FUNDS}
 
 # Long enough for the 5-year chart.
 HISTORY_YEARS = 6
@@ -31,7 +34,7 @@ def _history(symbol: str, today: date = AS_OF) -> tuple[tuple[str, float], ...]:
     real; the daily moves between them are SIMULATED: random, bent so the path
     passes through every anchor.
     """
-    company = COMPANIES[symbol]
+    company = PRICED[symbol]
     rng = random.Random(f"wallstreet-brief-demo:{symbol}")
     first_day = today - timedelta(days=365 * HISTORY_YEARS)
     days = [
@@ -248,7 +251,7 @@ async def get_news(
 
 
 async def get_daily_history(symbol: str, start: date) -> dict:
-    if symbol not in COMPANIES:
+    if symbol not in PRICED:
         raise ApiError("Twelve Data request failed: code 404", 404)
 
     return {

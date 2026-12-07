@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import { getBriefing } from '../api/client'
 import Card from '../components/Card'
 import NewsList from '../components/NewsList'
+import PriceChart from '../components/PriceChart'
 import SentimentBadge from '../components/SentimentBadge'
 import StatusMessage from '../components/StatusMessage'
 import { useAsync } from '../hooks/useAsync'
@@ -21,6 +22,10 @@ export default function BriefingPage() {
       <p>{data.summary}</p>
 
       <Card title="S&P 500 today">
+        <p className="chart-caption">
+          Price of SPY, a fund that tracks the S&P 500.
+        </p>
+        <PriceChart ticker="SPY" />
         {data.sp500 ? (
           <>
             <p>

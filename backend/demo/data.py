@@ -116,6 +116,21 @@ COMPANIES = {
 }
 
 
+# Funds with only a price history: the briefing charts SPY for the S&P 500.
+# They are not companies, so they have no quote, metrics or stock page here.
+FUNDS = {
+    "SPY": {
+        "name": "SPDR S&P 500 ETF Trust",
+        # Dec 4 close and previous close, and the 52-week range: real
+        # (stockanalysis.com/etf/spy/). One year ago and earlier: approximate.
+        "anchors": {6: 366.0, 5: 453.0, 4: 407.0, 3: 456.0, 2: 607.0, 1: 684.4, 0: 728.08},
+        "previous_close": 739.18,
+        "range_52w": (629.28, 781.62),
+        "daily_volatility": 0.010,
+    },
+}
+
+
 def _article(title, description, source, url, published, entities):
     """entities: [(symbol, entity type, sentiment -1..1, match score)]."""
     return {

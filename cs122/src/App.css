@@ -66,6 +66,11 @@
   min-width: 0;
 }
 
+.chart-caption {
+  margin: 0 0 0.5rem;
+  font-size: 0.9rem;
+}
+
 .form-hint {
   margin: 0.5rem 0 0;
   font-size: 0.9rem;

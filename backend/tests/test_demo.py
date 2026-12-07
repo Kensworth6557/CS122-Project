@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cache
 import main
 from clients import finnhub, marketaux, twelvedata
-from demo.data import AS_OF, COMPANIES
+from demo.data import AS_OF, COMPANIES, FUNDS
 from fastapi.testclient import TestClient
 
 DEMO = {"X-Demo-Mode": "1"}
@@ -62,7 +62,7 @@ class DemoMode(unittest.TestCase):
         self.assertAlmostEqual(nvidia["changePercent"], -7.81, places=2)
 
     def test_past_year_spans_the_real_52_week_range(self):
-        for ticker, company in COMPANIES.items():
+        for ticker, company in {**COMPANIES, **FUNDS}.items():
             with self.subTest(ticker=ticker):
                 points = self.get(f"/api/stocks/{ticker}/history")[1]["points"]
                 cutoff = AS_OF.replace(year=AS_OF.year - 1).isoformat()
@@ -81,6 +81,16 @@ class DemoMode(unittest.TestCase):
         first = self.get("/api/stocks/NVDA/history")[1]
         cache.clear()
         self.assertEqual(self.get("/api/stocks/NVDA/history")[1], first)
+
+    def test_spy_history_for_the_sp500_chart(self):
+        status, history = self.get("/api/stocks/SPY/history")
+        self.assertEqual(status, 200)
+        self.assertEqual(history["points"][-2:], [
+            {"date": "2026-12-03", "close": 739.18},
+            {"date": AS_OF.isoformat(), "close": 728.08},
+        ])
+        # A fund, not a company: no stock page.
+        self.assertEqual(self.get("/api/stocks/SPY")[0], 404)
 
     def test_unknown_ticker(self):
         self.assertEqual(self.get("/api/stocks/IBM")[0], 404)
