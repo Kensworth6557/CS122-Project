@@ -1,14 +1,15 @@
 """Calls each API function once for one ticker and prints the results.
 
 Run from backend/:  python check_apis.py [TICKER]
-Uses 3 Finnhub requests and 1 Marketaux request.
+Uses 3 Finnhub requests, 1 Marketaux request and 1 Twelve Data credit.
 """
 
 import asyncio
 import json
 import sys
+from datetime import date, timedelta
 
-from clients import finnhub, marketaux
+from clients import finnhub, marketaux, twelvedata
 from clients.errors import ApiError
 from config import ConfigError
 
@@ -19,6 +20,9 @@ async def main(ticker: str) -> int:
         "Finnhub profile": lambda: finnhub.get_profile(ticker),
         "Finnhub metrics": lambda: finnhub.get_metrics(ticker),
         "Marketaux news": lambda: marketaux.get_news([ticker]),
+        "Twelve Data history": lambda: twelvedata.get_daily_history(
+            ticker, date.today() - timedelta(days=14)
+        ),
     }
     failed = 0
 

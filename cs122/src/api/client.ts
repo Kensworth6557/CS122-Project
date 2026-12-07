@@ -1,6 +1,11 @@
 // The only place the UI gets data from. Requests go to /api, which the Vite
 // dev server forwards to the FastAPI backend (see vite.config.ts).
-import type { Briefing, MarketSentiment, Stock } from '../types'
+import type {
+  Briefing,
+  MarketSentiment,
+  PriceHistory,
+  Stock,
+} from '../types'
 
 async function request(path: string): Promise<Response> {
   let response: Response
@@ -37,6 +42,18 @@ export async function getStock(
   const query = includeNews ? '' : '?news=false'
   const response = await request(
     `/api/stocks/${encodeURIComponent(ticker)}${query}`,
+  )
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  return response.json()
+}
+
+/** About 5 years of daily closes. Resolves to null when there are none. */
+export async function getPriceHistory(
+  ticker: string,
+): Promise<PriceHistory | null> {
+  const response = await request(
+    `/api/stocks/${encodeURIComponent(ticker)}/history`,
   )
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`Request failed (${response.status})`)

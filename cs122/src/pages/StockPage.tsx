@@ -4,6 +4,7 @@ import { getStock } from '../api/client'
 import Card from '../components/Card'
 import MetricsGrid from '../components/MetricsGrid'
 import NewsList from '../components/NewsList'
+import PriceChart from '../components/PriceChart'
 import SentimentBadge from '../components/SentimentBadge'
 import StatusMessage from '../components/StatusMessage'
 import { useAsync } from '../hooks/useAsync'
@@ -56,6 +57,10 @@ export default function StockPage() {
           {formatChange(stock.changePercent)}
         </span>
       </p>
+
+      <Card title="Price history">
+        <PriceChart ticker={stock.ticker} />
+      </Card>
 
       <Card title="Our score">
         {stock.score === null ? (

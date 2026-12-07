@@ -67,3 +67,15 @@ export interface Stock {
   recommendation: Recommendation | null
   news: NewsItem[]
 }
+
+export interface PricePoint {
+  /** ISO date, YYYY-MM-DD */
+  date: string
+  close: number
+}
+
+export interface PriceHistory {
+  ticker: string
+  /** Daily closes, oldest first, about 5 years */
+  points: PricePoint[]
+}

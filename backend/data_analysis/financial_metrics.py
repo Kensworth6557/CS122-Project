@@ -480,6 +480,52 @@ def build_stock_response(
     }
 
 
+def build_price_history(
+    ticker: str,
+    history_response: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    """Convert Twelve Data daily bars to the React ``PriceHistory`` shape.
+
+    Points are oldest first, one per trading day, with the closing price.
+    Returns ``None`` when there are no usable points.
+    """
+    values = (
+        history_response.get("values")
+        if isinstance(history_response, Mapping)
+        else None
+    )
+
+    if not isinstance(values, list):
+        return None
+
+    points: dict[str, float] = {}
+
+    for bar in values:
+        if not isinstance(bar, Mapping):
+            continue
+
+        day = str(bar.get("datetime", ""))[:10]
+        close = _number(bar.get("close"))
+
+        try:
+            date.fromisoformat(day)
+        except ValueError:
+            continue
+
+        if close is not None and close > 0:
+            points[day] = close
+
+    if not points:
+        return None
+
+    return {
+        "ticker": ticker.upper(),
+        "points": [
+            {"date": day, "close": round(points[day], 4)} for day in sorted(points)
+        ],
+    }
+
+
 NewsResponses = Mapping[str, Any] | Iterable[Mapping[str, Any] | None] | None
 
 

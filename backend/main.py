@@ -1,16 +1,21 @@
 import asyncio
 import logging
 import re
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from cache import cached
-from clients import finnhub, marketaux
+from clients import finnhub, marketaux, twelvedata
 from clients.errors import ApiError
 from config import ConfigError
-from data_analysis import build_briefing, build_market_sentiment, build_stock_response
+from data_analysis import (
+    build_briefing,
+    build_market_sentiment,
+    build_price_history,
+    build_stock_response,
+)
 
 logger = logging.getLogger("wallstreet_brief")
 
@@ -28,6 +33,11 @@ FUNDAMENTALS_TTL = DAY
 STOCK_NEWS_TTL = HOUR
 MARKET_NEWS_TTL = 3 * HOUR
 MARKET_NEWS_PAGES = 3
+# Daily closes change once a day; Twelve Data allows 800 requests a day.
+HISTORY_TTL = 6 * HOUR
+# The longest chart range is 5 years; the extra week gives a starting point
+# on or before the range start even across weekends and holidays.
+HISTORY_DAYS = 5 * 366 + 7
 # The index itself and the largest ETF tracking it, since news is tagged with both.
 SP500_SYMBOLS = ["^GSPC", "SPY"]
 
@@ -154,5 +164,38 @@ async def stock(ticker: str, news: bool = True):
         result = build_stock_response(
             symbol, quote, profile, metrics, await _stock_news(symbol)
         )
+
+    return result
+
+
+@app.get("/api/stocks/{ticker}/history")
+async def stock_history(ticker: str):
+    """About 5 years of daily closing prices, oldest first. 404 if unknown.
+
+    The UI cuts this into its chart ranges (1M, 6M, YTD, 1Y, 5Y), so switching
+    ranges costs no extra requests.
+    """
+    if not TICKER_PATTERN.match(ticker):
+        raise HTTPException(status_code=404, detail="Unknown ticker")
+
+    symbol = ticker.upper()
+    start = date.today() - timedelta(days=HISTORY_DAYS)
+
+    try:
+        response = await cached(
+            f"history:{symbol}",
+            HISTORY_TTL,
+            lambda: twelvedata.get_daily_history(symbol, start),
+        )
+    except ApiError as error:
+        # Twelve Data answers an unknown symbol with 400 or 404.
+        if error.status_code in (400, 404):
+            raise HTTPException(status_code=404, detail="No price history") from None
+        raise
+
+    result = build_price_history(symbol, response)
+
+    if result is None:
+        raise HTTPException(status_code=404, detail="No price history")
 
     return result

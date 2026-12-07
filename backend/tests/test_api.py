@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cache
 import main
-from clients import finnhub, marketaux
+from clients import finnhub, marketaux, twelvedata
 from clients.errors import ApiError
 from data_analysis import build_briefing
 from fastapi.testclient import TestClient
@@ -173,6 +173,131 @@ class Routes(unittest.TestCase):
         market_calls = [c for c in self.mocks["news"].await_args_list if not c.args]
         self.assertEqual(len(market_calls), main.MARKET_NEWS_PAGES)
         self.assertTrue(all(c.kwargs["require_entities"] for c in market_calls))
+
+
+HISTORY = {
+    "meta": {"symbol": "AAPL", "interval": "1day"},
+    "values": [
+        {"datetime": "2026-12-02", "close": "352.10000"},
+        {"datetime": "2026-12-01", "close": "351.19000"},
+        {"datetime": "2026-12-01", "close": "351.19000"},  # duplicate
+        {"datetime": "bad", "close": "1"},
+        {"datetime": "2026-11-28", "close": None},
+    ],
+    "status": "ok",
+}
+
+
+class History(unittest.TestCase):
+    def setUp(self):
+        cache.clear()
+        self.client = TestClient(main.app)
+        patcher = patch.object(
+            twelvedata, "get_daily_history", AsyncMock(return_value=HISTORY)
+        )
+        self.mock = patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_points_sorted_and_cleaned(self):
+        response = self.client.get("/api/stocks/aapl/history")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json(),
+            {
+                "ticker": "AAPL",
+                "points": [
+                    {"date": "2026-12-01", "close": 351.19},
+                    {"date": "2026-12-02", "close": 352.1},
+                ],
+            },
+        )
+        symbol, start = self.mock.await_args.args
+        self.assertEqual(symbol, "AAPL")
+        self.assertGreaterEqual((date.today() - start).days, 5 * 365)
+
+    def test_cached(self):
+        self.client.get("/api/stocks/AAPL/history")
+        self.client.get("/api/stocks/AAPL/history")
+        self.assertEqual(self.mock.await_count, 1)
+
+    def test_unknown_symbol_is_404(self):
+        for code in (400, 404):
+            cache.clear()
+            self.mock.side_effect = ApiError("Twelve Data request failed", code)
+            response = self.client.get("/api/stocks/ZZZZ/history")
+            self.assertEqual(response.status_code, 404)
+
+    def test_empty_is_404_and_rate_limit_is_503(self):
+        self.mock.return_value = {"values": [], "status": "ok"}
+        self.assertEqual(self.client.get("/api/stocks/AAPL/history").status_code, 404)
+        cache.clear()
+        self.mock.side_effect = ApiError("Twelve Data request failed", 429)
+        self.assertEqual(self.client.get("/api/stocks/AAPL/history").status_code, 503)
+
+    def test_bad_ticker(self):
+        self.assertEqual(self.client.get("/api/stocks/a%20b/history").status_code, 404)
+        self.mock.assert_not_awaited()
+
+
+class TwelveDataClient(unittest.TestCase):
+    """The real client against a fake transport: nothing is sent."""
+
+    def run_with(self, handler):
+        import httpx
+
+        real = httpx.AsyncClient
+        seen = []
+
+        def record(request):
+            seen.append(request)
+            return handler(request)
+
+        with patch.dict("os.environ", {"TWELVEDATA_API_KEY": "FAKE-TD-KEY"}), patch.object(
+            httpx,
+            "AsyncClient",
+            lambda **kw: real(transport=httpx.MockTransport(record), **kw),
+        ):
+            try:
+                return asyncio.run(
+                    twelvedata.get_daily_history("AAPL", date(2021, 12, 1))
+                ), seen
+            except ApiError as error:
+                return error, seen
+
+    def test_request(self):
+        import httpx
+
+        result, seen = self.run_with(lambda r: httpx.Response(200, json=HISTORY))
+        self.assertEqual(result, HISTORY)
+        request = seen[0]
+        self.assertEqual(request.headers["Authorization"], "apikey FAKE-TD-KEY")
+        self.assertNotIn("FAKE-TD-KEY", str(request.url))
+        self.assertEqual(
+            dict(request.url.params),
+            {
+                "symbol": "AAPL",
+                "interval": "1day",
+                "start_date": "2021-12-01",
+                "order": "asc",
+                "outputsize": "5000",
+            },
+        )
+
+    def test_error_body_with_http_200(self):
+        import httpx
+
+        body = {"code": 404, "message": "symbol not found", "status": "error"}
+        error, _ = self.run_with(lambda r: httpx.Response(200, json=body))
+        self.assertIsInstance(error, ApiError)
+        self.assertEqual(error.status_code, 404)
+        self.assertNotIn("FAKE-TD-KEY", str(error))
+
+    def test_http_error(self):
+        import httpx
+
+        error, _ = self.run_with(lambda r: httpx.Response(429, json={}))
+        self.assertIsInstance(error, ApiError)
+        self.assertEqual(error.status_code, 429)
 
 
 class Coalescing(unittest.TestCase):

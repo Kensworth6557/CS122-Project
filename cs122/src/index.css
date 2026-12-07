@@ -9,6 +9,7 @@
   --positive: #157a3d;
   --negative: #b3261e;
   --neutral: #5f6675;
+  --chart-line: #1d5fd1;
 
   font: 16px/1.5 system-ui, 'Segoe UI', Roboto, sans-serif;
   color-scheme: light dark;
@@ -27,6 +28,7 @@
     --positive: #4ccb7a;
     --negative: #ff8078;
     --neutral: #a4abba;
+    --chart-line: #6b9bf5;
   }
 }
 
