@@ -66,6 +66,12 @@
   min-width: 0;
 }
 
+.form-hint {
+  margin: 0.5rem 0 0;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -273,4 +279,62 @@ details summary {
   cursor: pointer;
   color: var(--accent);
   font-size: 0.9rem;
+}
+
+/* Demo mode */
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  cursor: pointer;
+  user-select: none;
+}
+
+.switch input {
+  appearance: none;
+  position: relative;
+  width: 2.2rem;
+  height: 1.25rem;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: var(--border);
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.switch input::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(1.25rem - 6px);
+  height: calc(1.25rem - 6px);
+  border-radius: 50%;
+  background: var(--surface);
+  transition: transform 0.15s;
+}
+
+.switch input:checked {
+  background: var(--demo-border);
+  border-color: var(--demo-border);
+}
+
+.switch input:checked::after {
+  transform: translateX(0.95rem);
+}
+
+.switch input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.demo-banner {
+  padding: 0.4rem 1rem;
+  font-size: 0.9rem;
+  text-align: center;
+  color: var(--demo-text);
+  background: var(--demo-bg);
+  border-bottom: 1px solid var(--demo-border);
 }

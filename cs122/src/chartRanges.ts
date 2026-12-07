@@ -70,14 +70,13 @@ export function niceTicks(min: number, max: number, count = 4): number[] {
   const step =
     [1, 2, 2.5, 5, 10].map((m) => m * magnitude).find((s) => s >= raw) ??
     10 * magnitude
+  // From the last tick at or below min to the first tick at or above max, so
+  // the line always stays inside the axis.
+  const first = Math.floor(min / step)
+  const last = Math.ceil(max / step)
   const ticks: number[] = []
-  for (
-    let value = Math.floor(min / step) * step;
-    value <= max + step / 2;
-    value += step
-  ) {
-    ticks.push(Number(value.toFixed(10)))
-    if (value >= max) break
+  for (let i = first; i <= last; i++) {
+    ticks.push(Number((i * step).toFixed(10)))
   }
   return ticks
 }

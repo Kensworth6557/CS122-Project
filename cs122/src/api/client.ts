@@ -6,11 +6,15 @@ import type {
   PriceHistory,
   Stock,
 } from '../types'
+import { isDemoMode } from '../demo'
 
 async function request(path: string): Promise<Response> {
   let response: Response
   try {
-    response = await fetch(path)
+    // In demo mode the backend answers from a saved snapshot and calls no APIs.
+    response = await fetch(path, {
+      headers: isDemoMode() ? { 'X-Demo-Mode': '1' } : {},
+    })
   } catch {
     throw new Error('Could not reach the server. Is the backend running?')
   }

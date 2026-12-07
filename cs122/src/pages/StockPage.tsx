@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { useParams } from 'react-router'
+import { Link, useParams } from 'react-router'
 import { getStock } from '../api/client'
 import Card from '../components/Card'
 import MetricsGrid from '../components/MetricsGrid'
@@ -7,6 +7,7 @@ import NewsList from '../components/NewsList'
 import PriceChart from '../components/PriceChart'
 import SentimentBadge from '../components/SentimentBadge'
 import StatusMessage from '../components/StatusMessage'
+import { DEMO_TICKERS, isDemoMode } from '../demo'
 import { useAsync } from '../hooks/useAsync'
 import { useWatchlist } from '../hooks/useWatchlist'
 import {
@@ -27,7 +28,22 @@ export default function StockPage() {
   if (!stock) {
     return (
       <StatusMessage>
-        No stock found for "{ticker}". Only US-listed tickers are supported.
+        No stock found for "{ticker}".{' '}
+        {isDemoMode() ? (
+          <>
+            Searching for other tickers is unavailable in demo mode, because
+            it needs live API calls. Demo tickers:{' '}
+            {DEMO_TICKERS.map((demoTicker, index) => (
+              <span key={demoTicker}>
+                {index > 0 && ', '}
+                <Link to={`/stocks/${demoTicker}`}>{demoTicker}</Link>
+              </span>
+            ))}
+            .
+          </>
+        ) : (
+          'Only US-listed tickers are supported.'
+        )}
       </StatusMessage>
     )
   }
