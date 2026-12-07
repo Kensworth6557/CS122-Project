@@ -72,6 +72,36 @@ class Briefing(unittest.TestCase):
         self.assertEqual(takeaway["tickers"], [])
         self.assertEqual(takeaway["sentiment"], "bullish")  # story is still shown
 
+    def test_symbol_list_decides_tickers(self):
+        story = {
+            "uuid": "p",
+            "title": "Public Storage",
+            "entities": [
+                {"symbol": s, "type": "equity", "country": c, "sentiment_score": 0.2}
+                for s, c in [
+                    ("PSA", "us"),
+                    ("PSA-PP", "us"),  # share class Finnhub names differently
+                    ("0S6.DE", "us"),  # Frankfurt listing of a US company
+                    ("BABA", "cn"),  # foreign company, but listed in the US
+                ]
+            ],
+        }
+        known = frozenset({"PSA", "BABA", "AAPL"})
+        takeaway = build_briefing({"data": [story]}, known_symbols=known)["takeaways"][0]
+        self.assertEqual(takeaway["tickers"], ["PSA", "BABA"])
+
+    def test_without_symbol_list_falls_back_to_country(self):
+        story = {
+            "uuid": "p",
+            "title": "t",
+            "entities": [
+                {"symbol": "PSA", "type": "equity", "country": "us"},
+                {"symbol": "7203.T", "type": "equity", "country": "jp"},
+            ],
+        }
+        takeaway = build_briefing({"data": [story]}, known_symbols=None)["takeaways"][0]
+        self.assertEqual(takeaway["tickers"], ["PSA"])
+
     def test_sp500_section(self):
         news = {"data": [article("s1", 0.6, "index", "^GSPC"), article("s2", 0.2, "etf", "SPY")]}
         section = build_briefing(None, sp500_response=news)["sp500"]
@@ -100,9 +130,37 @@ class Routes(unittest.TestCase):
             "news": patch.object(
                 marketaux, "get_news", AsyncMock(return_value={"data": [article("n1", 0.4)]})
             ),
+            "symbols": patch.object(
+                finnhub,
+                "get_us_symbols",
+                AsyncMock(return_value=[{"symbol": "AAPL"}, {"symbol": "MSFT"}]),
+            ),
         }
         self.mocks = {name: p.start() for name, p in self.patches.items()}
         self.addCleanup(lambda: [p.stop() for p in self.patches.values()])
+
+    def test_briefing_uses_symbol_list(self):
+        self.mocks["news"].return_value = {
+            "data": [article("a", 0.5, symbol="AAPL"), article("b", 0.5, symbol="PSA-PP")]
+        }
+        takeaways = self.client.get("/api/briefing").json()["takeaways"]
+        self.assertEqual([t["tickers"] for t in takeaways], [["AAPL"], []])
+        self.client.get("/api/briefing")
+        self.assertEqual(self.mocks["symbols"].await_count, 1)  # cached
+
+    def test_briefing_survives_symbol_list_failure(self):
+        for failure in (ApiError("down", 500), None):
+            cache.clear()
+            if failure:
+                self.mocks["symbols"].side_effect = failure
+            else:
+                self.mocks["symbols"].side_effect = None
+                self.mocks["symbols"].return_value = []  # empty list is a failure too
+            self.mocks["news"].return_value = {"data": [article("a", 0.5, symbol="AAPL")]}
+            response = self.client.get("/api/briefing")
+            self.assertEqual(response.status_code, 200)
+            # Falls back to the country check, so the US ticker is kept.
+            self.assertEqual(response.json()["takeaways"][0]["tickers"], ["AAPL"])
 
     def test_stock(self):
         response = self.client.get("/api/stocks/aapl")
@@ -298,6 +356,49 @@ class TwelveDataClient(unittest.TestCase):
         error, _ = self.run_with(lambda r: httpx.Response(429, json={}))
         self.assertIsInstance(error, ApiError)
         self.assertEqual(error.status_code, 429)
+
+
+class SymbolListRedirect(unittest.TestCase):
+    """finnhub.get_us_symbols against a fake transport: nothing is sent."""
+
+    def run_with(self, location):
+        import httpx
+
+        real = httpx.AsyncClient
+        seen = []
+
+        def handler(request):
+            seen.append(request)
+            if request.url.host == "finnhub.io":
+                return httpx.Response(302, headers={"location": location})
+            return httpx.Response(200, json=[{"symbol": "AAPL"}])
+
+        with patch.dict("os.environ", {"FINNHUB_API_KEY": "FAKE-FH-KEY"}), patch.object(
+            httpx, "AsyncClient", lambda **kw: real(transport=httpx.MockTransport(handler), **kw)
+        ):
+            try:
+                return asyncio.run(finnhub.get_us_symbols()), seen
+            except ApiError as error:
+                return error, seen
+
+    def test_follows_finnhub_redirect_without_key(self):
+        result, seen = self.run_with("https://static2.finnhub.io/file/USf.json?Authorization=signed")
+        self.assertEqual(result, [{"symbol": "AAPL"}])
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(seen[0].headers["X-Finnhub-Token"], "FAKE-FH-KEY")
+        self.assertNotIn("X-Finnhub-Token", seen[1].headers)
+
+    def test_refuses_other_hosts(self):
+        for location in (
+            "https://evil.example.com/USf.json",
+            "https://finnhub.io.evil.example.com/x",
+            "http://static2.finnhub.io/USf.json",  # not https
+        ):
+            with self.subTest(location=location):
+                result, seen = self.run_with(location)
+                self.assertIsInstance(result, ApiError)
+                self.assertEqual(result.status_code, 302)
+                self.assertEqual(len(seen), 1)
 
 
 class Coalescing(unittest.TestCase):

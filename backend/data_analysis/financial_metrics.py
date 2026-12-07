@@ -9,7 +9,7 @@ historical candles, pandas, numpy, or API tokens.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import date
 from math import isfinite
 from typing import Any
@@ -602,14 +602,20 @@ def build_briefing(
     today: date | None = None,
     max_takeaways: int = 10,
     sp500_response: Mapping[str, Any] | None = None,
+    known_symbols: Collection[str] | None = None,
 ) -> dict[str, Any]:
     """Build the React ``Briefing`` from Marketaux articles (newest first).
 
     There is no free source for a written summary, so the summary is a plain
     template: how many stories are bullish/bearish/neutral plus the top
     headlines. Each takeaway's "why it matters" is the article's own
-    description. Only US-listed stocks are listed as tickers, since the UI links
-    each one to a stock page and the free Finnhub plan covers US stocks.
+    description.
+
+    Tickers link to stock pages, so only symbols Finnhub covers are listed.
+    known_symbols is Finnhub's US symbol list: a ticker must be in it. This
+    drops share classes Finnhub names differently (PSA-PP) and foreign
+    listings of US companies (0S6.DE), which a company's country can't. When
+    the list is unavailable (None), it falls back to companies tagged "us".
     """
     articles = [
         article
@@ -627,13 +633,16 @@ def build_briefing(
             if not isinstance(entity, Mapping) or entity.get("type") != "equity":
                 continue
 
-            if str(entity.get("country", "")).lower() != "us":
+            symbol = str(entity.get("symbol") or "")
+
+            if known_symbols is not None:
+                if symbol not in known_symbols:
+                    continue
+            elif str(entity.get("country", "")).lower() != "us":
                 continue
 
-            symbol = entity.get("symbol")
-
             if symbol and symbol not in tickers:
-                tickers.append(str(symbol))
+                tickers.append(symbol)
 
         takeaways.append(
             {

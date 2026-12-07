@@ -1,6 +1,7 @@
 """Shared GET helper. Error messages never include the URL or any key."""
 
 import logging
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -12,18 +13,42 @@ TIMEOUT_SECONDS = 10.0
 logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
+def _allowed_redirect(location: str, hosts: tuple[str, ...]) -> bool:
+    parts = urlsplit(location)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and any(
+        host == allowed or host.endswith(f".{allowed}") for allowed in hosts
+    )
+
+
 async def get_json(
     service: str,
     url: str,
     *,
     params: dict | None = None,
     headers: dict | None = None,
+    redirect_hosts: tuple[str, ...] = (),
+    timeout: float = TIMEOUT_SECONDS,
 ):
+    """GET url and return its JSON.
+
+    Redirects are not followed, except one hop to an https URL on a host in
+    redirect_hosts (or its subdomains). That second request is sent without
+    headers, so API keys in headers never go to the redirect target.
+    """
     # "from None" keeps the httpx exception, which can hold the URL, out of
     # tracebacks.
     try:
-        async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
+        async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(url, params=params, headers=headers)
+
+            location = response.headers.get("location", "")
+            if (
+                response.is_redirect
+                and redirect_hosts
+                and _allowed_redirect(location, redirect_hosts)
+            ):
+                response = await client.get(location)
     except httpx.HTTPError as error:
         raise ApiError(
             f"{service} request failed: {type(error).__name__}"

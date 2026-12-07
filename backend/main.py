@@ -86,6 +86,32 @@ async def _market_news(today: date) -> list[dict]:
     return await cached(f"news:market:{today.isoformat()}", MARKET_NEWS_TTL, fetch)
 
 
+async def _us_symbols() -> frozenset[str] | None:
+    """Symbols Finnhub covers on US exchanges, refreshed daily.
+
+    Only the names are kept: the full list is about 8 MB. On failure the
+    briefing falls back to its country check rather than failing.
+    """
+
+    async def fetch():
+        listing = await finnhub.get_us_symbols()
+        # An empty or malformed list would hide every ticker, so treat it as a
+        # failure and use the fallback instead.
+        if not isinstance(listing, list) or not listing:
+            raise ApiError("Finnhub returned an empty US symbol list")
+        return frozenset(
+            str(item["symbol"])
+            for item in listing
+            if isinstance(item, dict) and item.get("symbol")
+        )
+
+    try:
+        return await cached("symbols:us", DAY, fetch)
+    except ApiError as error:
+        logger.warning("US symbol list unavailable: %s", error)
+        return None
+
+
 async def _sp500_news(today: date) -> dict | None:
     """Today's S&P 500 news. A failure here does not fail the whole briefing."""
     try:
@@ -119,8 +145,12 @@ async def _stock_news(symbol: str) -> dict | None:
 async def briefing():
     # Read the date once, so the news and the date shown can't disagree.
     today = date.today()
-    market, sp500 = await asyncio.gather(_market_news(today), _sp500_news(today))
-    return build_briefing(market, today=today, sp500_response=sp500)
+    market, sp500, symbols = await asyncio.gather(
+        _market_news(today), _sp500_news(today), _us_symbols()
+    )
+    return build_briefing(
+        market, today=today, sp500_response=sp500, known_symbols=symbols
+    )
 
 
 @app.get("/api/market-sentiment")
